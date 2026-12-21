@@ -49,6 +49,8 @@ class _WriterThread(QThread):
                 self.op_failed.emit(op.op_id, op.keyword, list(op.paths), str(e))
             else:
                 self.op_complete.emit(op.op_id, op.keyword, list(op.paths))
+            finally:
+                self._queue.task_done()
 
     def _run_exiftool(self, op: WriteOp) -> None:
         exiftool_path = find_exiftool()
@@ -117,6 +119,10 @@ class KeywordWriter(QObject):
         self._thread.op_complete.connect(self.write_complete)
         self._thread.op_failed.connect(self.write_failed)
         self._thread.start()
+
+    @property
+    def busy(self) -> bool:
+        return self._queue.unfinished_tasks > 0
 
     def assign(self, keyword: str, paths: list[str]) -> int:
         return self._enqueue("assign", keyword, paths)

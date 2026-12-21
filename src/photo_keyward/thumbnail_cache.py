@@ -78,10 +78,16 @@ class ThumbnailCache(QObject):
         super().__init__(parent)
         self._memory: dict[int, OrderedDict[str, QPixmap]] = {}
         self._inflight: set[tuple[str, int]] = set()
+        self._stale: set[tuple[str, int]] = set()
         self._signals = _Signals()
         self._signals.ready.connect(self._on_ready)
         self._signals.failed.connect(self._on_failed)
         self._pool = QThreadPool.globalInstance()
+
+    def invalidate(self, path: str) -> None:
+        for bucket in self._memory.values():
+            bucket.pop(path, None)
+        self._stale.update(key for key in self._inflight if key[0] == path)
 
     def get(self, path: str, size: int) -> QPixmap | None:
         bucket = self._memory.setdefault(size, OrderedDict())
@@ -104,6 +110,10 @@ class ThumbnailCache(QObject):
 
     def _on_ready(self, path: str, size: int, pm: QPixmap) -> None:
         self._inflight.discard((path, size))
+        if (path, size) in self._stale:
+            self._stale.discard((path, size))
+            self.request(path, size)
+            return
         bucket = self._memory.setdefault(size, OrderedDict())
         bucket[path] = pm
         bucket.move_to_end(path)
@@ -112,5 +122,6 @@ class ThumbnailCache(QObject):
         self.ready.emit(path, size, pm)
 
     def _on_failed(self, path: str, size: int) -> None:
+        self._stale.discard((path, size))
         self._inflight.discard((path, size))
         self.failed.emit(path, size)

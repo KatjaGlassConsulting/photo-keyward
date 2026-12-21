@@ -14,6 +14,7 @@ from photo_keyward import crop_geometry
 from photo_keyward.exif_cache import ExifData
 from photo_keyward.keyword_filter import KeywordFilter
 from photo_keyward.main_window import MainWindow
+from photo_keyward.exiftool_util import find_exiftool
 
 
 class GeometryTest(unittest.TestCase):
@@ -156,6 +157,77 @@ class CutModeTest(unittest.TestCase):
         self.assertLess(sample().red(), 130)
         self.key(Qt.Key_Right)
         self.assertTrue(view._selection.isEmpty())
+
+    @unittest.skipUnless(find_exiftool(), "Requires ExifTool")
+    def test_save_undo_and_edit_original(self):
+        w = self.window
+        w._cut_action.trigger()
+        path = Path(self.first)
+        initial = path.read_bytes()
+        self.key(Qt.Key_Return)
+        self.assertFalse((path.parent / "trash").exists())
+
+        def save():
+            b = w._cut._bounds()
+            QTest.mousePress(w._cut, Qt.LeftButton, pos=b.center().toPoint())
+            QTest.mouseRelease(w._cut, Qt.LeftButton, pos=b.bottomRight().toPoint())
+            self.key(Qt.Key_Return)
+            self.assertTrue(w._cut._selection.isEmpty(), w.statusBar().currentMessage())
+
+        save()
+        self.assertEqual(w._cut.current_path, self.last)
+        self.assertEqual((path.parent / "trash/a_cut_001.jpg").read_bytes(), initial)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(w._cut.current_path, self.first)
+        self.assertEqual(path.read_bytes(), initial)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(path.read_bytes(), initial)
+        w._auto_next.trigger()
+        self.assertFalse(w._settings.value("view/auto_next", type=bool))
+        save()
+        self.assertEqual(w._cut._image.width(), 30)
+        prior = path.read_bytes()
+        self.key(Qt.Key_O)
+        self.assertEqual(w._cut._image.width(), 60)
+        self.assertEqual(path.read_bytes(), prior)
+        save()
+        self.assertEqual(w._cut._image.width(), 30)
+        self.assertEqual((path.parent / "trash/a_cut_003.jpg").read_bytes(), prior)
+        w._auto_next.trigger()
+        self.key(Qt.Key_End)
+        save()
+        self.assertEqual(w._cut.current_path, self.last)
+        self.assertEqual(w._cut._image.width(), 30)
+
+    def test_restore_first_original(self):
+        w = self.window
+        w._cut_action.trigger()
+        path = Path(self.first)
+        prior = path.read_bytes()
+        trash = path.parent / "trash"
+        trash.mkdir()
+        first = trash / "a_cut_001.jpg"
+        Image.new("RGB", (120, 80), "blue").save(first)
+        initial = first.read_bytes()
+        (trash / "a_cut_002.jpg").write_bytes(prior)
+        b = w._cut._bounds()
+        QTest.mousePress(w._cut, Qt.LeftButton, pos=b.center().toPoint())
+        QTest.mouseRelease(w._cut, Qt.LeftButton, pos=b.bottomRight().toPoint())
+        QTest.keyPress(w._cut, Qt.Key_Space)
+        self.key(Qt.Key_Return)
+        QTest.keyRelease(w._cut, Qt.Key_Space)
+        self.assertEqual(path.read_bytes(), initial)
+        self.assertEqual((trash / "a_cut_003.jpg").read_bytes(), prior)
+        self.assertEqual(w._cut.current_path, self.last)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(path.read_bytes(), prior)
+        w._auto_next.trigger()
+        self.key(Qt.Key_O)
+        self.key(Qt.Key_Return)
+        self.assertEqual(path.read_bytes(), initial)
+        self.assertEqual((trash / "a_cut_004.jpg").read_bytes(), prior)
+        self.assertEqual(w._cut.current_path, self.first)
+        self.assertEqual(w._cut._image.width(), 120)
 
     def test_filter(self):
         w = self.window

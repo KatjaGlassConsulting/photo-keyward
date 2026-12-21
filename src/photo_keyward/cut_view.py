@@ -6,13 +6,16 @@ from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath, 
 from PySide6.QtWidgets import QWidget
 
 from . import crop_geometry
-from .trash import TRASH_DIR_NAME
+from .crop_backup import original, version
+from .crop_writer import Crop
 
 
 class CutView(QWidget):
     exit_requested = Signal()
     status_changed = Signal(str)
     comparison_failed = Signal(str)
+    save_requested = Signal(object)
+    undo_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -20,6 +23,8 @@ class CutView(QWidget):
         self._paths: list[str] = []
         self._index = 0
         self._loaded_path: str | None = None
+        self._source: Path | None = None
+        self._auto_next = True
         self._image = QImage()
         self._selection = QRectF()
         self._anchor: QPointF | None = None
@@ -33,9 +38,15 @@ class CutView(QWidget):
             ("Home", lambda: self._show_index(0)),
             ("End", lambda: self._show_index(len(self._paths) - 1)),
             ("Esc", self._escape),
+            ("Return", self._save),
+            ("Enter", self._save),
+            ("O", self._edit_original),
+            ("Ctrl+Z", self.undo_requested.emit),
         ):
             shortcut = QShortcut(key, self, callback)
-            if key == "Esc":
+            if key in ("Return", "Enter", "O", "Ctrl+Z"):
+                shortcut.setContext(Qt.WidgetShortcut)
+            if key not in ("Left", "Right"):
                 shortcut.setAutoRepeat(False)
 
     @property
@@ -61,13 +72,76 @@ class CutView(QWidget):
             self._original = QImage()
             self._scaled = QImage()
             self._loaded_path = path
-            self._image = self._read(path) if path else QImage()
+            self._source = Path(path) if path else None
+            self._image = QImage()
+            if self._source:
+                try:
+                    self._loaded = self._source_loaded = version(self._source)
+                    self._image = self._read(path)
+                except OSError as exc:
+                    self.comparison_failed.emit(str(exc))
+        self._status()
+        self.update()
+
+    def set_auto_next(self, enabled: bool) -> None:
+        self._auto_next = enabled
+        if self.isVisible():
+            self._status()
+
+    def _status(self) -> None:
+        path = self.current_path
         if not path:
             status = "No matching JPEGs"
         else:
-            status = f"{Path(path).name}    {index + 1} / {len(self._paths)}"
-        self.status_changed.emit(f"Cut Mode    {status}")
-        self.update()
+            status = f"{Path(path).name}    {self._index + 1} / {len(self._paths)}"
+            if self._source != Path(path):
+                status += "    Original"
+        auto = "On" if self._auto_next else "Off"
+        self.status_changed.emit(f"Cut Mode    {status}    Auto Next: {auto}")
+
+    def _save(self) -> None:
+        if self._anchor is not None or self._image.isNull():
+            return
+        path = Path(self.current_path)
+        if not self._original.isNull() or self._selection.isEmpty():
+            source, stamp = ((self._source, self._source_loaded) if self._original.isNull()
+                             else self._comparison_source)
+            if source != path:
+                self.save_requested.emit(Crop(path, source, self._loaded, stamp, None))
+            return
+        w, h = self._image.width(), self._image.height()
+        box = crop_geometry.pixels(self._selection, w, h)
+        if box != (0, 0, w, h):
+            self.save_requested.emit(Crop(Path(self.current_path), self._source,
+                                          self._loaded, self._source_loaded, box))
+
+    def after_write(self, path: Path, *, advance: bool) -> None:
+        index = next(i for i, p in enumerate(self._paths) if Path(p) == path)
+        self._loaded_path = None
+        self._show_index(min(index + int(advance), len(self._paths) - 1))
+        self.setFocus()
+
+    def contains(self, path: Path) -> bool:
+        return any(Path(p) == path for p in self._paths)
+
+    def _edit_original(self) -> None:
+        if not self.current_path or not self._original.isNull() or self._image.isNull():
+            return
+        try:
+            source = original(Path(self.current_path))
+            stamp = version(source)
+            image = self._read(str(source))
+            if image.isNull():
+                raise OSError(f"Cannot read {source.name}")
+        except OSError as exc:
+            self.comparison_failed.emit(str(exc))
+            return
+        self._clear()
+        self._source, self._source_loaded = source, stamp
+        self._image = image
+        self._scaled = QImage()
+        self._status()
+        self.setFocus()
 
     @staticmethod
     def _read(path: str) -> QImage:
@@ -179,18 +253,10 @@ class CutView(QWidget):
             self.comparison_failed.emit(f"Cannot access original: {exc}")
 
     def _compare(self, path: Path) -> None:
-        trash = path.parent / TRASH_DIR_NAME
-        prefix = f"{path.stem}_cut_"
-        backup = trash / f"{prefix}001{path.suffix}"
-        if backup.is_file():
-            self._original = self._read(str(backup))
-        elif not trash.is_dir() or not any(
-            p.suffix.lower() == path.suffix.lower()
-            and p.stem.lower().startswith(prefix.lower())
-            and p.stem[len(prefix):].isdigit()
-            for p in trash.iterdir()
-        ):
-            self._original = self._image
+        backup = original(path)
+        self._comparison_source = (backup, self._source_loaded if backup == self._source
+                                   else version(backup))
+        self._original = self._image if backup == self._source else self._read(str(backup))
         if self._original.isNull():
             self.comparison_failed.emit(f"Original unavailable: {backup.name}")
             return

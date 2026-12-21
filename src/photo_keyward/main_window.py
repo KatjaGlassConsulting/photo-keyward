@@ -27,6 +27,7 @@ from .constants import (
     path_key,
 )
 from .cut_view import CutView
+from . import crop_writer
 from .exif_cache import ExifCache
 from .exif_reader import ExifReader
 from .folder_tree import FolderTree
@@ -112,6 +113,7 @@ class MainWindow(QMainWindow):
         self._views = QStackedWidget()
         self._views.addWidget(self._grid)
         self._cut = CutView()
+        self._cut_undo: crop_writer.Undo | None = None
         self._views.addWidget(self._cut)
         self._top_splitter = QSplitter(Qt.Horizontal)
         self._top_splitter.addWidget(self._left_tabs)
@@ -205,6 +207,13 @@ class MainWindow(QMainWindow):
         self._cut_action.setShortcut(QKeySequence("Ctrl+M"))
         self._cut_action.toggled.connect(self._toggle_cut)
         view_menu.addAction(self._cut_action)
+        self._auto_next = QAction("Next Image After Cut", self)
+        self._auto_next.setCheckable(True)
+        self._auto_next.setChecked(self._settings.value("view/auto_next", True, type=bool))
+        self._cut.set_auto_next(self._auto_next.isChecked())
+        self._auto_next.toggled.connect(self._cut.set_auto_next)
+        self._auto_next.toggled.connect(lambda on: self._settings.setValue("view/auto_next", on))
+        view_menu.addAction(self._auto_next)
 
         tools_menu = menubar.addMenu("&Tools")
         self._read_exif_action = QAction("Read EXIF", self)
@@ -273,10 +282,49 @@ class MainWindow(QMainWindow):
         )
         self._exif_cache.cache_updated.connect(self._on_cache_updated)
         self._cut.exit_requested.connect(lambda: self._cut_action.setChecked(False))
+        self._cut.save_requested.connect(self._write_cut)
+        self._cut.undo_requested.connect(self._write_cut)
         self._cut.status_changed.connect(self._count_label.setText)
         self._cut.comparison_failed.connect(lambda msg: self.statusBar().showMessage(msg, 4000))
         self._filter_panel.filter_changed.connect(self._refresh_cut)
         self._tree.folder_selected.connect(self._refresh_cut)
+
+    def _write_cut(self, crop: crop_writer.Crop | None = None) -> None:
+        if self._keyword_writer.busy or self._script_runner.busy:
+            self.statusBar().showMessage("Wait for metadata writes or scripts to finish", 5000)
+            return
+        if crop is None:
+            if self._cut_undo is None:
+                self.statusBar().showMessage("No cut to undo", 3000)
+                return
+            path = self._cut_undo.path
+            if not self._cut.contains(path):
+                self.statusBar().showMessage(f"Show {path.name} in the current filter to undo", 5000)
+                return
+        else:
+            path = crop.path
+        self._cut.setCursor(Qt.WaitCursor)
+        try:
+            if crop is None:
+                crop_writer.restore(self._cut_undo)
+                self._cut_undo = None
+            else:
+                self._cut_undo = crop_writer.save(crop)
+        except Exception as exc:
+            self._warning_log.add(str(exc), "cut")
+            self.statusBar().showMessage(f"Cannot update {path.name}: {exc}", 10000)
+            return
+        finally:
+            self._cut.unsetCursor()
+        filename = next(p for p in self._grid.paths() if Path(p) == path)
+        self._cache.invalidate(filename)
+        if crop is None or crop.box is None:
+            self._exif_reader.read_paths([filename])
+        else:
+            self._exif_cache.refresh_mtime([filename])
+        self._cut.after_write(path, advance=crop is not None and self._auto_next.isChecked())
+        verb = "Restored" if crop is None or crop.box is None else "Saved"
+        self.statusBar().showMessage(f"{verb} {path.name}", 3000)
 
     def _refresh_cut(self) -> None:
         if self._cut_action.isChecked():
@@ -306,6 +354,7 @@ class MainWindow(QMainWindow):
             self._outer_splitter.setSizes(self._outer_sizes)
             if path:
                 self._grid.select_path(path)
+                self._preview.update_selection([path])
             self._grid.setFocus()
             self._update_count_label()
 
