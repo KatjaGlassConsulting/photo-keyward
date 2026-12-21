@@ -228,7 +228,7 @@ class MainWindow(QMainWindow):
         self._script_actions: dict[str, QAction] = {}
 
         action_specs = [
-            ("export_dates",            "Export Dates from ORF",      scripts_export_dates.run),
+            ("export_dates",            "Export Dates from RAW",      scripts_export_dates.run),
             ("import_dates",            "Import Dates to JPG",        scripts_import_dates.run),
             ("export_metadata",         "Export Metadata",            scripts_export_metadata.run),
             ("import_metadata",         "Import Metadata",            scripts_import_metadata.run),

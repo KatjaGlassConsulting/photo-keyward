@@ -186,9 +186,12 @@ What the app does once it is running.
 ### Supported formats
 
 The grid shows `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.gif` and `.bmp`
-files sitting directly in the open folder - subfolders are not included. RAW
-files such as `.orf` are not displayed, but a `.orf` or `.xmp` sidecar with the
-same name as a JPG moves with it into and out of the trash.
+files sitting directly in the open folder - subfolders are not included.
+RAW files stay hidden in the grid and Cut Mode. Trash and **Export Dates from RAW**
+recognize the following extensions regardless of case.
+
+`.orf`, `.cr2`, `.cr3`, `.crw`, `.nef`, `.nrw`, `.arw`, `.sr2`, `.srf`, `.raf`,
+`.rw2`, `.pef`, `.rwl`, `.srw`, `.x3f`, `.3fr`, `.fff`, `.iiq`, `.dng`.
 
 ### Tagging with keywords
 
@@ -371,7 +374,9 @@ delete, up to three presses. The history is per-session: it is not saved when
 the application closes, and anything further back is recovered from the `trash`
 folder instead.
 
-A matching `.orf` or `.xmp` sidecar moves with its image, in both directions.
+All matching RAW files and XMP sidecars move with their image in both directions.
+For example, deleting `IMG_1234.JPG` also moves `IMG_1234.NEF`, `IMG_1234.DNG`,
+`IMG_1234.xmp` and `IMG_1234.JPG.xmp` if present.
 If a file of the same name is already in the way, the whole group is left in
 place and a warning is recorded rather than anything being overwritten.
 
@@ -383,7 +388,7 @@ folder, non-recursively, and need exiftool available - see
 
 | Script | Command | Effect |
 | --- | --- | --- |
-| Export Dates from ORF | `keyward-export-dates` | Writes each ORF's `DateTimeOriginal` to `dates.json`. |
+| Export Dates from RAW | `keyward-export-dates` | Writes RAW `DateTimeOriginal` values to `dates.json`. Matching dates for the same stem are combined. Conflicting dates are skipped with a warning. |
 | Import Dates to JPG | `keyward-import-dates` | Applies `dates.json` to same-stem JPGs. |
 | Export Metadata | `keyward-export-metadata` | Writes JPG dates, keywords and hierarchy to `metadata.json`. |
 | Import Metadata | `keyward-import-metadata` | Applies `metadata.json` to JPGs - dates overwrite, keywords are additive. |

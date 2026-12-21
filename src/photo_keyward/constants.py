@@ -6,6 +6,12 @@ from pathlib import Path
 APP_ORG = "code2be"
 APP_NAME = "photo-keyward"
 
+RAW_EXTENSIONS = frozenset({
+    ".orf", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".sr2", ".srf",
+    ".raf", ".rw2", ".pef", ".rwl", ".srw", ".x3f", ".3fr", ".fff", ".iiq", ".dng",
+})
+SIDECAR_EXTENSIONS = frozenset({".xmp"})
+
 SUPPORTED_EXTENSIONS = frozenset(
     {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".gif", ".bmp"}
 )

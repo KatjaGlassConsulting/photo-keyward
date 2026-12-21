@@ -2,6 +2,10 @@
 
 ## 0.2.0 — 2026-12-21
 
+### RAW companions
+
+- Trash, undo and **Export Dates from RAW** support [19 RAW extensions](README.md#supported-formats). The command remains `keyward-export-dates`.
+
 ### Cut Mode
 
 - Open **View → Cut Mode** (`Ctrl+M`) to browse JPEGs in the current Keys filter.

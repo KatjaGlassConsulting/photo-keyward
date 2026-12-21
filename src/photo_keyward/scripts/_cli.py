@@ -40,7 +40,7 @@ def main_export_dates() -> None:
     from . import export_dates
     sys.exit(_run(
         "keyward-export-dates",
-        "Export DateTimeOriginal of every ORF in <folder> to <folder>/dates.json.",
+        "Export DateTimeOriginal of RAW files in <folder> to <folder>/dates.json.",
         lambda folder: export_dates.run(folder),
     ))
 

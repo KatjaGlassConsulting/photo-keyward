@@ -10,12 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from .constants import SUPPORTED_EXTENSIONS
+from .constants import RAW_EXTENSIONS, SIDECAR_EXTENSIONS, SUPPORTED_EXTENSIONS
 
 TRASH_DIR_NAME = "trash"
 
 # Raw and sidecar files that travel with an image when it is trashed.
-COMPANION_EXTENSIONS = frozenset({".orf", ".xmp"})
+COMPANION_EXTENSIONS = RAW_EXTENSIONS | SIDECAR_EXTENSIONS
 
 # How many Del presses stay undoable. One press is one step, however many
 # images it moved.
@@ -99,7 +99,9 @@ def companions_for(image: Path) -> list[Path]:
         if suffix in SUPPORTED_EXTENSIONS or suffix not in COMPANION_EXTENSIONS:
             continue
         candidate_stem = candidate.stem.lower()
-        if candidate_stem in (stem_lower, name_lower):
+        if candidate_stem == stem_lower or (
+            suffix in SIDECAR_EXTENSIONS and candidate_stem == name_lower
+        ):
             found.append(candidate)
     return found
 
@@ -110,7 +112,7 @@ def move_to_trash(image_paths: Iterable[str]) -> TrashResult:
     Images are grouped by parent folder so each one lands in a trash folder
     beside itself. An image and its companions form one atomic group: every
     destination is checked before any file is moved, so a collision on the
-    sidecar can never leave the JPG trashed and the ORF behind.
+    sidecar can never leave the JPG trashed and the RAW behind.
     """
     groups: list[MovedGroup] = []
     skipped: list[tuple[str, str]] = []
