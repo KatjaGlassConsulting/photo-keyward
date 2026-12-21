@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
     QTabWidget,
     QVBoxLayout,
@@ -25,6 +26,7 @@ from .constants import (
     config_dir,
     path_key,
 )
+from .cut_view import CutView
 from .exif_cache import ExifCache
 from .exif_reader import ExifReader
 from .folder_tree import FolderTree
@@ -107,9 +109,13 @@ class MainWindow(QMainWindow):
         )
         self._warning_indicator = WarningIndicator()
 
+        self._views = QStackedWidget()
+        self._views.addWidget(self._grid)
+        self._cut = CutView()
+        self._views.addWidget(self._cut)
         self._top_splitter = QSplitter(Qt.Horizontal)
         self._top_splitter.addWidget(self._left_tabs)
-        self._top_splitter.addWidget(self._grid)
+        self._top_splitter.addWidget(self._views)
         self._top_splitter.addWidget(self._keyword_panel)
         self._top_splitter.setStretchFactor(0, 0)
         self._top_splitter.setStretchFactor(1, 1)
@@ -193,6 +199,12 @@ class MainWindow(QMainWindow):
         self._toggle_preview_action.setShortcut(QKeySequence("Ctrl+D"))
         self._toggle_preview_action.toggled.connect(self._on_toggle_preview)
         view_menu.addAction(self._toggle_preview_action)
+        view_menu.addSeparator()
+        self._cut_action = QAction("Cut Mode", self)
+        self._cut_action.setCheckable(True)
+        self._cut_action.setShortcut(QKeySequence("Ctrl+M"))
+        self._cut_action.toggled.connect(self._toggle_cut)
+        view_menu.addAction(self._cut_action)
 
         tools_menu = menubar.addMenu("&Tools")
         self._read_exif_action = QAction("Read EXIF", self)
@@ -260,6 +272,41 @@ class MainWindow(QMainWindow):
             lambda _flt: self._update_count_label()
         )
         self._exif_cache.cache_updated.connect(self._on_cache_updated)
+        self._cut.exit_requested.connect(lambda: self._cut_action.setChecked(False))
+        self._cut.status_changed.connect(self._count_label.setText)
+        self._filter_panel.filter_changed.connect(self._refresh_cut)
+        self._tree.folder_selected.connect(self._refresh_cut)
+
+    def _refresh_cut(self) -> None:
+        if self._cut_action.isChecked():
+            self._cut.set_paths(self._grid.paths())
+
+    def _toggle_cut(self, active: bool) -> None:
+        for action in (self._zoom_in_action, self._zoom_out_action,
+                       self._reset_zoom_action, self._toggle_preview_action):
+            action.setEnabled(not active)
+        self._undo_trash_action.setEnabled(not active and bool(self._undo_stack))
+        self._on_selection_for_trash(self._grid.selected_paths())
+        if active:
+            self._grid_sizes = self._top_splitter.sizes()
+            self._outer_sizes = self._outer_splitter.sizes()
+            self._keyword_panel.hide()
+            self._preview.hide()
+            self._views.setCurrentWidget(self._cut)
+            self._cut.set_paths(self._grid.paths(), self._grid.selected_jpeg())
+            self._cut.setFocus()
+        else:
+            path = self._cut.current_path
+            self._cut.set_paths([])
+            self._views.setCurrentWidget(self._grid)
+            self._keyword_panel.show()
+            self._preview.setVisible(self._toggle_preview_action.isChecked())
+            self._top_splitter.setSizes(self._grid_sizes)
+            self._outer_splitter.setSizes(self._outer_sizes)
+            if path:
+                self._grid.select_path(path)
+            self._grid.setFocus()
+            self._update_count_label()
 
     # -- Settings ------------------------------------------------------
     def _load_icon_size(self) -> int:
@@ -320,7 +367,8 @@ class MainWindow(QMainWindow):
         self._settings.setValue("window/geometry", self.saveGeometry())
         self._settings.setValue("window/state", self.saveState())
         self._settings.setValue(
-            "view/top_splitter_sizes", self._top_splitter.sizes()
+            "view/top_splitter_sizes",
+            self._grid_sizes if self._cut_action.isChecked() else self._top_splitter.sizes()
         )
         self._keyword_writer.shutdown()
         self._script_runner.shutdown()
@@ -340,6 +388,7 @@ class MainWindow(QMainWindow):
         self._exif_reader.read_paths(self._grid.all_paths())
         self._path_bar.set_current_path(path)
         self._keyword_panel.set_current_folder(path)
+        self._refresh_cut()
         self._update_count_label()
 
     # -- Slots ---------------------------------------------------------
@@ -399,6 +448,8 @@ class MainWindow(QMainWindow):
         self._update_count_label()
 
     def _update_count_label(self) -> None:
+        if self._cut_action.isChecked():
+            return
         total = self._grid.total_count()
         if total == 0:
             self._count_label.setText("No images")
@@ -450,6 +501,7 @@ class MainWindow(QMainWindow):
         """Keep the grid consistent when keywords change under it. Incremental,
         so the view does not jump while the user is tagging."""
         self._grid.refilter_paths(list(paths))
+        self._refresh_cut()
         self._update_count_label()
 
     def _on_read_exif(self) -> None:
@@ -505,7 +557,7 @@ class MainWindow(QMainWindow):
 
     # -- Trash ---------------------------------------------------------
     def _on_selection_for_trash(self, paths: list) -> None:
-        self._trash_action.setEnabled(bool(paths))
+        self._trash_action.setEnabled(bool(paths) and not self._cut_action.isChecked())
 
     def _on_move_to_trash(self) -> None:
         paths = self._grid.selected_paths()

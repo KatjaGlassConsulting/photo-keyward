@@ -425,6 +425,20 @@ class ImageGrid(QListView):
     def refilter_paths(self, paths: list[str]) -> None:
         self._model.refilter_paths(paths)
 
+    def selected_jpeg(self) -> str | None:
+        selected = self.selected_paths()
+        current = self._model.path_at(self.currentIndex())
+        if current in selected and current.lower().endswith((".jpg", ".jpeg")):
+            return current
+        return next((p for p in selected if p.lower().endswith((".jpg", ".jpeg"))), None)
+
+    def select_path(self, path: str) -> None:
+        paths = self.paths()
+        if path in paths:
+            index = self._model.index(paths.index(path), 0)
+            self.selectionModel().setCurrentIndex(index, QItemSelectionModel.ClearAndSelect)
+            self.scrollTo(index)
+
     def selected_paths(self) -> list[str]:
         paths = []
         for idx in self.selectionModel().selectedIndexes():
