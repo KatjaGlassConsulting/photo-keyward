@@ -27,6 +27,7 @@ from .constants import (
     path_key,
 )
 from .cut_view import CutView
+from .cut_jobs import WriteJob
 from . import crop_writer
 from .exif_cache import ExifCache
 from .exif_reader import ExifReader
@@ -114,6 +115,8 @@ class MainWindow(QMainWindow):
         self._views.addWidget(self._grid)
         self._cut = CutView()
         self._cut_undo: crop_writer.Undo | None = None
+        self._write_job: WriteJob | None = None
+        self._close_after_write = False
         self._views.addWidget(self._cut)
         self._top_splitter = QSplitter(Qt.Horizontal)
         self._top_splitter.addWidget(self._left_tabs)
@@ -290,6 +293,8 @@ class MainWindow(QMainWindow):
         self._tree.folder_selected.connect(self._refresh_cut)
 
     def _write_cut(self, crop: crop_writer.Crop | None = None) -> None:
+        if self._write_job:
+            return
         if self._keyword_writer.busy or self._script_runner.busy:
             self.statusBar().showMessage("Wait for metadata writes or scripts to finish", 5000)
             return
@@ -298,25 +303,40 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("No cut to undo", 3000)
                 return
             path = self._cut_undo.path
-            if not self._cut.contains(path):
+            if not self._cut.visible_path(path):
                 self.statusBar().showMessage(f"Show {path.name} in the current filter to undo", 5000)
                 return
         else:
             path = crop.path
-        self._cut.setCursor(Qt.WaitCursor)
-        try:
-            if crop is None:
-                crop_writer.restore(self._cut_undo)
-                self._cut_undo = None
-            else:
-                self._cut_undo = crop_writer.save(crop)
-        except Exception as exc:
-            self._warning_log.add(str(exc), "cut")
-            self.statusBar().showMessage(f"Cannot update {path.name}: {exc}", 10000)
+        self._write_job = WriteJob(crop or self._cut_undo, self)
+        self._write_job.finished.connect(self._cut_finished)
+        self.centralWidget().setEnabled(False)
+        self.menuBar().setEnabled(False)
+        self.setCursor(Qt.WaitCursor)
+        self.statusBar().showMessage(f"Updating {path.name}…")
+        self._write_job.start()
+
+    def _cut_finished(self) -> None:
+        job, self._write_job = self._write_job, None
+        job.deleteLater()
+        path = job.operation.path
+        self.unsetCursor()
+        self.centralWidget().setEnabled(True)
+        self.menuBar().setEnabled(True)
+        self._cut.setFocus()
+        if job.error:
+            self._close_after_write = False
+            self._warning_log.add(job.error, "cut")
+            self.statusBar().showMessage(f"Cannot update {path.name}: {job.error}", 10000)
             return
-        finally:
-            self._cut.unsetCursor()
-        filename = next(p for p in self._grid.paths() if Path(p) == path)
+        self._cut_undo = job.result
+        if self._close_after_write:
+            self.close()
+            return
+        crop = job.operation if isinstance(job.operation, crop_writer.Crop) else None
+        filename = self._cut.visible_path(path) or next(
+            (p for p in self._grid.all_paths() if Path(p) == path), str(path)
+        )
         self._cache.invalidate(filename)
         if crop is None or crop.box is None:
             self._exif_reader.read_paths([filename])
@@ -414,6 +434,12 @@ class MainWindow(QMainWindow):
                 self._open_folder(last_folder)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        if self._write_job:
+            self._close_after_write = True
+            event.ignore()
+            return
+        self._cut.loader.cancel()
+        self._cut.loader.pool.waitForDone()
         self._settings.setValue("window/geometry", self.saveGeometry())
         self._settings.setValue("window/state", self.saveState())
         self._settings.setValue(

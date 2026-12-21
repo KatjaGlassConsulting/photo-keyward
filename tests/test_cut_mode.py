@@ -50,11 +50,22 @@ class CutModeTest(unittest.TestCase):
         self.first, _, self.last = self.window._grid.paths()
         self.window.show()
         self.window.activateWindow()
-        self.app.processEvents()
+        self.settle()
+
+    def settle(self):
+        for _ in range(10):
+            self.app.processEvents()
+            if self.window._write_job:
+                self.assertTrue(self.window._write_job.wait(15000))
+            self.assertTrue(self.window._cut.loader.pool.waitForDone(5000))
+            self.app.processEvents()
+            if not self.window._write_job and not self.window._cut._pending:
+                return
+        self.fail("Cut Mode did not settle")
 
     def key(self, key, modifier=Qt.NoModifier):
         QTest.keyClick(self.app.focusWidget(), key, modifier)
-        self.app.processEvents()
+        self.settle()
 
     def test_navigation(self):
         w = self.window
@@ -87,7 +98,7 @@ class CutModeTest(unittest.TestCase):
         Image.new("RGB", (60, 40), "red").save(self.first, exif=exif)
         w = self.window
         w._cut_action.trigger()
-        self.app.processEvents()
+        self.settle()
         self.assertEqual(w._cut._image.size().toTuple(), (40, 60))
         for width, height in ((800, 400), (300, 600)):
             w._cut.resize(width, height)
@@ -101,7 +112,7 @@ class CutModeTest(unittest.TestCase):
     def test_frame(self):
         self.window._cut_action.trigger()
         view = self.window._cut
-        self.app.processEvents()
+        self.settle()
         b = view._bounds()
 
         def drag(start, end):
@@ -121,7 +132,7 @@ class CutModeTest(unittest.TestCase):
         self.assertAlmostEqual(view._selection.right(), 1)
         saved = view._selection
         self.window.resize(1000, 700)
-        self.app.processEvents()
+        self.settle()
         self.assertEqual(view._selection, saved)
         self.key(Qt.Key_Escape)
         self.assertTrue(view._selection.isEmpty())
@@ -135,7 +146,7 @@ class CutModeTest(unittest.TestCase):
     def test_original_comparison(self):
         view = self.window._cut
         self.window._cut_action.trigger()
-        self.app.processEvents()
+        self.settle()
         backup = Path(self.first).parent / "trash" / "a_cut_001.jpg"
         backup.parent.mkdir()
         Image.new("RGB", (120, 80), "blue").save(backup)
@@ -151,6 +162,7 @@ class CutModeTest(unittest.TestCase):
 
         self.assertLess(sample().red(), 130)
         QTest.keyPress(view, Qt.Key_Space)
+        self.settle()
         self.assertGreater(sample().blue(), 240)
         QTest.keyRelease(view, Qt.Key_Space)
         self.assertEqual(view._selection, selection)
@@ -162,6 +174,7 @@ class CutModeTest(unittest.TestCase):
     def test_save_undo_and_edit_original(self):
         w = self.window
         w._cut_action.trigger()
+        self.settle()
         path = Path(self.first)
         initial = path.read_bytes()
         self.key(Qt.Key_Return)
@@ -202,6 +215,7 @@ class CutModeTest(unittest.TestCase):
     def test_restore_first_original(self):
         w = self.window
         w._cut_action.trigger()
+        self.settle()
         path = Path(self.first)
         prior = path.read_bytes()
         trash = path.parent / "trash"
@@ -229,6 +243,87 @@ class CutModeTest(unittest.TestCase):
         self.assertEqual(w._cut.current_path, self.first)
         self.assertEqual(w._cut._image.width(), 120)
 
+    def test_fast_navigation_and_preloading(self):
+        w = self.window
+        view = w._cut
+        for i in range(6):
+            Image.new("RGB", (100 + i, 50)).save(Path(self.first).parent / f"d{i}.jpg")
+        w._grid.set_folder(str(Path(self.first).parent))
+        w._cut_action.trigger()
+        for _ in range(4):
+            view._next()
+        self.settle()
+        self.assertEqual(view._image.width(), 102)
+        self.assertEqual(set(view.loader._cache), {
+            Path(self.first).parent / f"d{i}.jpg" for i in (1, 2, 3)
+        })
+        self.key(Qt.Key_Right)
+        self.assertEqual(view._image.width(), 103)
+        self.key(Qt.Key_Left)
+        self.assertEqual(view._image.width(), 102)
+
+    def test_large_rotated_preview_keeps_source_dimensions(self):
+        exif = Image.Exif()
+        exif[274] = 6
+        Image.new("RGB", (4800, 1200)).save(self.first, exif=exif)
+        self.window._cut_action.trigger()
+        self.settle()
+        view = self.window._cut
+        self.assertEqual(view._image.height(), 3840)
+        self.assertEqual(view._pixels, (1200, 4800))
+        view._selection = QRectF(0, 0, .5, .5)
+        requests = []
+        view.save_requested.disconnect(self.window._write_cut)
+        view.save_requested.connect(requests.append)
+        view._save()
+        self.assertEqual(requests[0].box, (0, 0, 600, 2400))
+
+    def test_write_failure_and_duplicate_enter(self):
+        w = self.window
+        w._cut_action.trigger()
+        self.settle()
+        selection = QRectF(0, 0, .5, .5)
+        w._cut._selection = selection
+        with patch("photo_keyward.crop_writer.save", side_effect=OSError("disk full")) as save:
+            w._cut._save()
+            w._cut._save()
+            self.assertFalse(w.centralWidget().isEnabled())
+            self.settle()
+            save.assert_called_once()
+        self.assertTrue(w.centralWidget().isEnabled())
+        self.assertEqual(w._cut._selection, selection)
+        self.assertEqual(w._cut.current_path, self.first)
+        self.assertIn("disk full", w.statusBar().currentMessage())
+
+    def test_close_waits_for_restore(self):
+        w = self.window
+        w._cut_action.trigger()
+        self.settle()
+        path = Path(self.first)
+        backup = path.parent / "trash/a_cut_001.jpg"
+        backup.parent.mkdir()
+        Image.new("RGB", (90, 60)).save(backup)
+        self.key(Qt.Key_O)
+        w._cut._save()
+        self.assertFalse(w.close())
+        self.settle()
+        self.assertFalse(w.isVisible())
+        self.assertEqual(path.read_bytes(), backup.read_bytes())
+
+    def test_missing_original_never_saves_existing_frame(self):
+        w = self.window
+        w._cut_action.trigger()
+        self.settle()
+        path = Path(self.first)
+        trash = path.parent / "trash"
+        trash.mkdir()
+        (trash / "a_cut_002.jpg").write_bytes(path.read_bytes())
+        w._cut._selection = QRectF(0, 0, .5, .5)
+        self.key(Qt.Key_O)
+        self.key(Qt.Key_Return)
+        self.assertIn("Original unavailable", w.statusBar().currentMessage())
+        self.assertFalse((trash / "a_cut_003.jpg").exists())
+
     def test_filter(self):
         w = self.window
         w._toggle_preview_action.setChecked(False)
@@ -236,6 +331,7 @@ class CutModeTest(unittest.TestCase):
             self.first: ExifData(None), self.last: ExifData(None, ("trip",))
         })
         w._cut_action.trigger()
+        self.settle()
         emit = w._filter_panel.filter_changed.emit
         emit(KeywordFilter(frozenset({"trip"}), False, False))
         self.key(Qt.Key_Right)

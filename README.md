@@ -30,6 +30,7 @@ Your photos stay where they are, and everything runs locally on your machine.
   - [The keyword vocabulary](#the-keyword-vocabulary)
   - [Managing keywords](#managing-keywords)
   - [Filtering by keyword](#filtering-by-keyword)
+  - [Cut Mode](#cut-mode)
   - [Shortcuts](#shortcuts)
   - [Trash](#trash)
   - [Scripts](#scripts)
@@ -40,19 +41,19 @@ Your photos stay where they are, and everything runs locally on your machine.
 ## Vibe coded
 
 This project is vibe coded, and the acknowledgment matters more than the
-label. The application code, the console scripts and this README were all
-written by [Claude](https://www.anthropic.com/claude) through
-[Claude Code](https://claude.com/claude-code), working from prompts rather than
-from a human writing the lines. Verification throughout has been manual:
-running the app against real photo folders and checking the result on screen.
+label. The original application, console scripts and README were generated
+with [Claude Code](https://claude.com/claude-code). Cut Mode was developed
+with Codex. Verification includes manual checks and automated tests.
 
 What that means if you are thinking of using it:
 
-- **There are no automated tests and no CI.** Nothing here is covered by a
-  test suite.
+- **Test coverage is partial.** Run the Cut Mode tests with
+  `uv run python -m unittest discover -s tests -v`. Install ExifTool to include
+  the metadata and JPEG integration tests.
 - **It modifies your files in place.** The **Scripts** menu and the keyword
   panel write EXIF into your images through exiftool, and `Del` moves files
-  into a `trash` folder. Work on a copy of anything you care about.
+  into a `trash` folder. Cut Mode replaces JPEGs in place after creating a
+  backup. Work on a copy of anything you care about.
 - **Read the code before you rely on it.** No human has line-by-line reviewed
   all of it.
 
@@ -300,6 +301,49 @@ a folder and at startup. `Ctrl` `E` is only needed to re-read a folder after
 changing files outside the app. Until a read finishes, images are treated
 as unknown and stay visible rather than being hidden.
 
+### Cut Mode
+
+Select a JPEG and choose **View → Cut Mode** (`Ctrl+M`). The viewer follows
+the current **Keys** filter and grid order, skipping everything except
+`.jpg` and `.jpeg`. The left tabs remain available. Deletion and keyword
+editing are disabled until you return to the grid.
+
+Drag on the image to draw a frame with the original aspect ratio. Drag
+inside to move it or drag a corner to resize it. The shaded area will be
+removed. Press **Enter** to save. By default the next matching photo opens.
+Uncheck **View → Next Image After Cut** to stay on the result. The app
+remembers this setting. At either end of the list navigation stops.
+
+| Key or gesture | Action |
+| --- | --- |
+| Left / Right, Home / End | Browse matching JPEGs. Changing photos discards an unsaved frame. |
+| Right-click or Esc | Clear the frame. Esc without a frame returns to the grid. |
+| Hold Space | Compare with the first original. Release to return to the frame. |
+| Hold Space and press Enter | Restore the entire first original, even with a frame selected. |
+| O | Load the first original for editing. Draw a new frame and press Enter to recrop. |
+| O then Enter without a frame | Restore the entire first original. |
+| Ctrl+Z | Undo the last cut or original restoration and return to that photo. One step, within this session. |
+| Ctrl+M | Return to the grid with the current photo selected. |
+
+**Backups and image quality.** Before each cut or original restoration,
+the app copies the current JPEG to `trash/IMG_4711_cut_001.JPG`, then
+`_cut_002`, and so on. It uses the highest existing number plus one.
+Keep `_cut_001` for comparison and restoration. RAW and XMP sidecars stay
+in place. Undo retains the backup. If the photo is hidden, return to its
+folder and adjust the filter before undoing.
+
+Cropping uses full-resolution pixels and saves a new JPEG at quality 98
+with 4:4:4 sampling. JPEG encoding is lossy. Use **O** to recrop from the
+first original while keeping current keywords. **Restoring the entire
+original also restores its original metadata**, including older keywords.
+This copies the file byte for byte without JPEG recompression.
+
+The viewer loads previews in the background and preloads nearby JPEGs.
+The preview cache holds up to three images, each at most 3840 pixels on
+its longer side. While a write is in progress, controls are temporarily
+disabled. Closing the window waits for the write to finish. If saving
+fails, check the status bar and warning log before retrying.
+
 ### Shortcuts
 
 | Action | Shortcut |
@@ -311,6 +355,7 @@ as unknown and stay visible rather than being hidden.
 | Re-read EXIF for the folder | `Ctrl` `E` |
 | Clear the selection | `Esc` |
 | Show/hide the details strip | `Ctrl` `D` |
+| Toggle Cut Mode | `Ctrl` `M` |
 | Move selection to trash | `Del` |
 | Undo one delete (3 deep) | `Ctrl` `Z` |
 

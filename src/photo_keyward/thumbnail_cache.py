@@ -122,6 +122,9 @@ class ThumbnailCache(QObject):
         self.ready.emit(path, size, pm)
 
     def _on_failed(self, path: str, size: int) -> None:
-        self._stale.discard((path, size))
         self._inflight.discard((path, size))
+        if (path, size) in self._stale:
+            self._stale.discard((path, size))
+            self.request(path, size)
+            return
         self.failed.emit(path, size)
