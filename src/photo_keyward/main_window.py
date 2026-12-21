@@ -97,9 +97,7 @@ class MainWindow(QMainWindow):
         self._keyword_store.initialize()
 
         self._tree = FolderTree()
-        self._filter_panel = KeywordFilterPanel(
-            self._keyword_store, self._exif_cache
-        )
+        self._filter_panel = KeywordFilterPanel(self._exif_cache)
         self._left_tabs = QTabWidget()
         self._left_tabs.addTab(self._tree, "Explorer")
         self._left_tabs.addTab(self._filter_panel, "Keys")
@@ -608,6 +606,9 @@ class MainWindow(QMainWindow):
         self, op_id: int, keyword: str, paths: list
     ) -> None:
         self._exif_cache.refresh_mtime(paths)
+        missing = [p for p in paths if self._exif_cache.get(p) is None]
+        if missing:
+            self._exif_reader.read_paths(missing)
         self.statusBar().showMessage(
             f"Wrote '{keyword}' to {len(paths)} image(s)", 4000
         )
@@ -642,6 +643,7 @@ class MainWindow(QMainWindow):
         result = move_to_trash(paths)
         if result.groups:
             self._grid.remove_paths(list(result.moved))
+            self._filter_panel.refresh_paths(result.moved)
             # Only pushed when something actually moved, so a press that
             # skipped everything leaves Ctrl+Z pointing at the last delete
             # that did something.
@@ -668,6 +670,7 @@ class MainWindow(QMainWindow):
         result = restore_from_trash(groups)
         if result.restored:
             self._grid.insert_paths(list(result.restored))
+            self._filter_panel.refresh_paths(result.restored)
         for path, reason in result.skipped:
             self._warning_log.add(f"{Path(path).name}: {reason}", "trash")
         self._update_count_label()

@@ -324,6 +324,52 @@ class CutModeTest(unittest.TestCase):
         self.assertIn("Original unavailable", w.statusBar().currentMessage())
         self.assertFalse((trash / "a_cut_003.jpg").exists())
 
+    def test_keys_follow_assignments(self):
+        w = self.window
+        folder = str(Path(self.first).parent)
+        panel = w._filter_panel
+        panel.set_folder(folder)
+        w._keyword_panel.set_current_folder(folder)
+        w._exif_cache.put_many({p: ExifData(None) for p in (self.first, self.last)})
+        w._keyword_store.add("Trip")
+        w._keyword_store.add_to_folder_subset(folder, "Trip")
+        self.assertEqual(panel._list.count(), 1)
+        with patch.object(w._keyword_writer, "assign"), patch.object(w._keyword_writer, "unassign"):
+            for path in (self.first, self.last):
+                w._grid.select_path(path)
+                w._keyword_panel._dispatch_assign("Trip")
+                self.assertEqual(panel._list.item(1).data(Qt.UserRole), "Trip")
+            for path, count in ((self.first, 2), (self.last, 1)):
+                w._grid.select_path(path)
+                w._keyword_panel._dispatch_unassign("Trip")
+                self.assertEqual(panel._list.count(), count)
+        w._exif_cache.put_many({self.first: ExifData(None, (), ("Travel|Sea",))})
+        self.assertEqual(panel._current_keys(), ["Travel|Sea"])
+        w._grid.select_path(self.first)
+        w._on_move_to_trash()
+        self.assertEqual(panel._current_keys(), [])
+        w._on_undo_trash()
+        self.assertEqual(panel._current_keys(), ["Travel|Sea"])
+
+    def test_keys_untagged_filter_and_folder_change(self):
+        w = self.window
+        folder = Path(self.first).parent
+        panel = w._filter_panel
+        panel.set_folder(str(folder))
+        w._exif_cache.put_many({self.first: ExifData(None, ("A",)), self.last: ExifData(None)})
+        panel._list.item(1).setCheckState(Qt.Unchecked)
+        self.assertIn(self.last, w._grid.paths())
+        w._exif_cache.put_many({self.last: ExifData(None, ("B",))})
+        self.assertEqual(panel._current_keys(), ["A", "B"])
+        self.assertNotIn(self.last, w._grid.paths())
+        other = folder / "other"
+        other.mkdir()
+        panel.set_folder(str(other))
+        w._exif_cache.put_many({self.first: ExifData(None, ("C",))})
+        self.assertEqual(panel._current_keys(), [])
+        panel.set_folder(str(folder))
+        self.assertEqual(panel._current_keys(), ["B", "C"])
+
     def test_filter(self):
         w = self.window
         w._toggle_preview_action.setChecked(False)

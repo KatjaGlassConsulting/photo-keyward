@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
 from contextlib import contextmanager
 
 from PySide6.QtCore import Qt, Signal
@@ -16,9 +17,9 @@ from PySide6.QtWidgets import (
 from .constants import path_key
 from .exif_cache import ExifCache
 from .keyword_filter import KeywordFilter
-from .keyword_import import folder_image_paths, keywords_in_cache
+from .keyword_import import folder_image_paths
 from .keyword_panel import _format_keyword
-from .keyword_store import KeywordStore, keyword_sort_key
+from .keyword_store import keyword_sort_key
 
 NO_KEY_LABEL = "(no keyword)"
 
@@ -55,12 +56,10 @@ class KeywordFilterPanel(QWidget):
 
     def __init__(
         self,
-        store: KeywordStore,
         exif_cache: ExifCache,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self._store = store
         self._cache = exif_cache
         self._folder: str | None = None
         self._checked: set[str] = set()
@@ -68,9 +67,8 @@ class KeywordFilterPanel(QWidget):
         # unchecked could not be told apart from one appearing for the first
         # time, and would silently re-check itself on the next rebuild.
         self._known: set[str] = set()
-        # Keywords seen in this folder's images, accumulated from
-        # cache_updated. Cleared on folder change.
-        self._found: set[str] = set()
+        self._by_image: dict[str, set[str]] = {}
+        self._counts: Counter[str] = Counter()
         self._no_key_checked = True
         self._updating = False
 
@@ -86,9 +84,7 @@ class KeywordFilterPanel(QWidget):
         layout.addWidget(self._all_box)
         layout.addWidget(self._list, 1)
 
-        store.vocab_changed.connect(self._on_vocab_changed)
-        store.subset_changed.connect(self._on_subset_changed)
-        exif_cache.cache_updated.connect(self._on_cache_updated)
+        exif_cache.cache_updated.connect(self.refresh_paths)
 
     # -- guard helper --------------------------------------------------
     @contextmanager
@@ -108,9 +104,10 @@ class KeywordFilterPanel(QWidget):
         folders, and a filter left over from the previous one would show a
         half-empty grid with no obvious cause."""
         self._folder = folder or None
-        self._found = self._scan_cached_keywords(self._folder)
-        self._known = set()
-        self._checked = set()
+        self._by_image.clear()
+        self._counts.clear()
+        for path in folder_image_paths(self._folder):
+            self._update_image(path)
         self._no_key_checked = True
         keys = self._current_keys()
         self._checked = set(keys)
@@ -118,39 +115,22 @@ class KeywordFilterPanel(QWidget):
         self._populate(keys)
         self._emit()
 
-    def _scan_cached_keywords(self, folder: str | None) -> set[str]:
-        """Keywords already sitting in the cache for this folder's images.
+    def _update_image(self, path: str) -> None:
+        """Count each keyword once per image, even across metadata fields."""
+        key = path_key(path)
+        data = self._cache.get(path)
+        current = set(data.keywords).union(data.hierarchical) if data else set()
+        previous = self._by_image.pop(key, set())
+        for kw in previous - current:
+            self._counts[kw] -= 1
+            if not self._counts[kw]:
+                del self._counts[kw]
+        self._counts.update(current - previous)
+        if current:
+            self._by_image[key] = current
 
-        ``_found`` is otherwise only ever grown reactively, from future
-        ``cache_updated`` signals. Without this, revisiting a folder that was
-        already read earlier in the session would wipe rows for keywords found
-        outside the configured subset, even though the data is already in the
-        cache — the rows would only reappear once a fresh EXIF read happened
-        to touch those files again, which can take seconds on a large folder.
-
-        ``folder_image_paths`` spells the paths the way ``ExifCache`` is
-        keyed; see it for why that matters.
-        """
-        return keywords_in_cache(self._cache, folder_image_paths(folder))
-
-    # -- rows ----------------------------------------------------------
     def _current_keys(self) -> list[str]:
-        """The folder's configured subset plus any further keywords actually
-        found in its images, in one alphabetical run.
-
-        The subset alone is not enough: an image tagged elsewhere, or tagged
-        before the subset was narrowed, would carry a keyword with no row and
-        would then be invisible even with everything checked.
-
-        Configured and found keys are sorted together rather than in two
-        blocks. Which of the two a row came from is invisible here — both are
-        just checkable rows — so grouping by it would only make a key hard to
-        find.
-        """
-        if self._folder is None:
-            return []
-        subset = self._store.get_folder_subset(self._folder)
-        return sorted(set(subset) | self._found, key=keyword_sort_key)
+        return sorted(self._counts, key=keyword_sort_key)
 
     def _only_no_key_selected(self) -> bool:
         """True when "(no keyword)" is the *sole* checked row — the state the
@@ -266,47 +246,14 @@ class KeywordFilterPanel(QWidget):
         self._populate(keys)
         self._emit()
 
-    def _on_vocab_changed(self) -> None:
-        # Both this and _on_subset_changed are how a keyword the user just
-        # created reaches the panel. _on_cache_updated keeps the default: a key
-        # surfacing from an EXIF read is not something the user asked for, and
-        # hiding images because of it would look like a bug.
-        self._rebuild(check_new=not self._only_no_key_selected())
-
-    def _on_subset_changed(self, folder: str) -> None:
-        # by key, not by string: the tree, the path bar and a restored
-        # last_folder each spell the same folder differently
-        if self._folder is None:
-            return
-        if path_key(folder) == path_key(self._folder):
-            self._rebuild(check_new=not self._only_no_key_selected())
-
-    def _on_cache_updated(self, paths: set[str]) -> None:
-        """Collect keywords from the paths the signal names, rather than
-        rescanning the folder — a rescan would stat every image on every
-        keyword write."""
-        if self._folder is None:
+    def refresh_paths(self, paths) -> None:
+        """Refresh only affected images, including trash moves and restores."""
+        if not self._folder:
             return
         folder_key = path_key(self._folder)
-        found: set[str] = set()
-        for p in paths:
-            # A read for the previous folder can land after the user moved on.
-            if path_key(os.path.dirname(p)) != folder_key:
-                continue
-            data = self._cache.get(p)
-            if data is None:
-                continue
-            found |= set(data.keywords) | set(data.hierarchical)
-        new = found - self._found
-        if not new:
-            return
-        before = self._current_keys()
-        self._found |= new
-        if self._current_keys() == before:
-            # The keyword already had a row — it is in the folder's configured
-            # subset, and this is the first image to carry it. Only our record
-            # of what has been seen changed, so there is nothing to rebuild.
-            # Rebuilding would re-emit the filter and reset the grid model,
-            # discarding the selection while the user is still tagging.
-            return
-        self._rebuild()
+        for path in paths:
+            if path_key(os.path.dirname(path)) == folder_key:
+                # Trash paths may use different separators from the grid/cache.
+                self._update_image(os.path.join(self._folder, os.path.basename(path)))
+        if self._counts.keys() != self._known:
+            self._rebuild(check_new=not self._only_no_key_selected())

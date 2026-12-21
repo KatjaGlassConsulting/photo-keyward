@@ -281,9 +281,11 @@ subfolders.
 
 ### Filtering by keyword
 
-The **Keys** tab lists every keyword available in the current folder: the
-keywords configured for it, plus any others found in its images, in one
-alphabetical list. All start checked, so the grid shows everything.
+The **Keys** tab lists only keywords assigned to at least one image in the
+current folder, including images hidden by the filter. Adding a keyword to
+the right-hand panel alone does not add it here. It appears when you assign
+it to the first image and disappears when the last assignment is removed.
+All start checked, so the grid shows everything.
 
 Uncheck keywords to narrow the grid. Several checked keywords mean *or* - an
 image is shown if it carries at least one of them. **(no keyword)** at the top
@@ -295,8 +297,8 @@ current folder only.
 
 A keyword that appears while you are filtering normally arrives checked, so
 nothing disappears from the grid on its own. The one exception is the untagged
-backlog: when **(no keyword)** is the *only* checked row and you create a new
-keyword in the right-hand panel, that keyword arrives unchecked - so each image
+backlog: when **(no keyword)** is the *only* checked row among several and you
+assign a new keyword, that keyword arrives unchecked - so each image
 you tag leaves the grid and the pile visibly shrinks.
 
 To have keywords to filter on, the app reads EXIF automatically when you open
