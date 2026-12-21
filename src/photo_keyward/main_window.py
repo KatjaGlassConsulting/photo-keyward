@@ -274,6 +274,7 @@ class MainWindow(QMainWindow):
         self._exif_cache.cache_updated.connect(self._on_cache_updated)
         self._cut.exit_requested.connect(lambda: self._cut_action.setChecked(False))
         self._cut.status_changed.connect(self._count_label.setText)
+        self._cut.comparison_failed.connect(lambda msg: self.statusBar().showMessage(msg, 4000))
         self._filter_panel.filter_changed.connect(self._refresh_cut)
         self._tree.folder_selected.connect(self._refresh_cut)
 

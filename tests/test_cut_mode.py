@@ -6,13 +6,27 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
-from PySide6.QtCore import QSettings, QThreadPool, Qt
+from PySide6.QtCore import QPointF, QRectF, QSettings, QThreadPool, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from photo_keyward import crop_geometry
 from photo_keyward.exif_cache import ExifData
 from photo_keyward.keyword_filter import KeywordFilter
 from photo_keyward.main_window import MainWindow
+
+
+class GeometryTest(unittest.TestCase):
+    def test_drag_past_edges(self):
+        for w, h in ((601, 401), (401, 601), (501, 501)):
+            for x, y in ((-1, -1), (-1, 2), (2, -1), (2, 2)):
+                rect = crop_geometry.frame(QPointF(.5, .5), QPointF(x, y), QRectF(0, 0, w, h))
+                self.assertEqual(rect.width(), .5)
+                self.assertEqual(rect.height(), .5)
+                left, top, right, bottom = crop_geometry.pixels(rect, w, h)
+                self.assertTrue(0 <= left < right <= w and 0 <= top < bottom <= h)
+                self.assertLessEqual(abs(right - left - w / 2), .5)
+                self.assertLessEqual(abs(bottom - top - h / 2), .5)
 
 
 class CutModeTest(unittest.TestCase):
@@ -82,6 +96,66 @@ class CutModeTest(unittest.TestCase):
             # Portrait fills the height in a wide viewport and the width in a tall one.
             self.assertEqual(image.pixelColor(width // 2, 0).red() > 240, width > height)
             self.assertEqual(image.pixelColor(0, height // 2).red() > 240, width < height)
+
+    def test_frame(self):
+        self.window._cut_action.trigger()
+        view = self.window._cut
+        self.app.processEvents()
+        b = view._bounds()
+
+        def drag(start, end):
+            QTest.mousePress(view, Qt.LeftButton, pos=start.toPoint())
+            QTest.mouseMove(view, end.toPoint())
+            QTest.mouseRelease(view, Qt.LeftButton, pos=end.toPoint())
+
+        drag(b.center(), b.topLeft())
+        r = view._selection
+        self.assertAlmostEqual(r.width(), .5, delta=.005)
+        self.assertAlmostEqual(r.height(), r.width())
+        drag(view._screen_rect().center(), b.bottomRight())
+        self.assertAlmostEqual(view._selection.right(), 1)
+        self.assertAlmostEqual(view._selection.bottom(), 1)
+        drag(view._screen_rect().topLeft(), view._screen_rect().center())
+        self.assertAlmostEqual(view._selection.width(), .25, delta=.005)
+        self.assertAlmostEqual(view._selection.right(), 1)
+        saved = view._selection
+        self.window.resize(1000, 700)
+        self.app.processEvents()
+        self.assertEqual(view._selection, saved)
+        self.key(Qt.Key_Escape)
+        self.assertTrue(view._selection.isEmpty())
+        self.assertTrue(view.isVisible())
+        b = view._bounds()
+        drag(b.center(), b.topLeft())
+        self.assertFalse(view._selection.isEmpty())
+        QTest.mouseClick(view, Qt.RightButton)
+        self.assertTrue(view._selection.isEmpty())
+
+    def test_original_comparison(self):
+        view = self.window._cut
+        self.window._cut_action.trigger()
+        self.app.processEvents()
+        backup = Path(self.first).parent / "trash" / "a_cut_001.jpg"
+        backup.parent.mkdir()
+        Image.new("RGB", (120, 80), "blue").save(backup)
+        b = view._bounds()
+        QTest.mousePress(view, Qt.LeftButton, pos=b.center().toPoint())
+        QTest.mouseRelease(view, Qt.LeftButton, pos=b.bottomRight().toPoint())
+        selection = view._selection
+        self.assertFalse(selection.isEmpty())
+
+        def sample():
+            image = view.grab().toImage()
+            return image.pixelColor(image.width() // 3, image.height() // 3)
+
+        self.assertLess(sample().red(), 130)
+        QTest.keyPress(view, Qt.Key_Space)
+        self.assertGreater(sample().blue(), 240)
+        QTest.keyRelease(view, Qt.Key_Space)
+        self.assertEqual(view._selection, selection)
+        self.assertLess(sample().red(), 130)
+        self.key(Qt.Key_Right)
+        self.assertTrue(view._selection.isEmpty())
 
     def test_filter(self):
         w = self.window
