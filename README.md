@@ -310,8 +310,7 @@ as unknown and stay visible rather than being hidden.
 
 Select a JPEG and choose **View → Cut Mode** (`Ctrl+M`). The viewer follows
 the current **Keys** filter and grid order, skipping everything except
-`.jpg` and `.jpeg`. The left tabs remain available. Deletion and keyword
-editing are disabled until you return to the grid.
+`.jpg` and `.jpeg`. The left tabs remain available. Return to the grid to edit keywords.
 
 Drag on the image to draw a frame with the original aspect ratio. Drag
 inside to move it or drag a corner to resize it. The shaded area will be
@@ -327,7 +326,8 @@ remembers this setting. At either end of the list navigation stops.
 | Hold Space and press Enter | Restore the entire first original, even with a frame selected. |
 | O | Load the first original for editing. Draw a new frame and press Enter to recrop. |
 | O then Enter without a frame | Restore the entire first original. |
-| Ctrl+Z | Undo the last cut or original restoration and return to that photo. One step, within this session. |
+| Del | Move the displayed JPEG and its RAW and XMP companions to trash. Show the next matching JPEG, or the previous one at the end. |
+| Ctrl+Z | Undo recent deletions in Cut Mode (up to three), or undo the last cut or original restoration (one step). |
 | Ctrl+M | Return to the grid with the current photo selected. |
 
 **Backups and image quality.** Before each cut or original restoration,

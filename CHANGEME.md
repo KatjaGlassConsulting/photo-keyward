@@ -1,5 +1,9 @@
 # photo-keyward release notes
 
+## 0.2.1 — 2026-12-21
+
+- In Cut Mode, press `Del` to move the displayed photo and its companions to trash. Use `Ctrl+Z` to restore it.
+
 ## 0.2.0 — 2026-12-21
 
 ### RAW companions

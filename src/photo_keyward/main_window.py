@@ -113,6 +113,7 @@ class MainWindow(QMainWindow):
         self._views.addWidget(self._grid)
         self._cut = CutView()
         self._cut_undo: crop_writer.Undo | None = None
+        self._cut_deletes = 0
         self._write_job: WriteJob | None = None
         self._close_after_write = False
         self._views.addWidget(self._cut)
@@ -284,11 +285,21 @@ class MainWindow(QMainWindow):
         self._exif_cache.cache_updated.connect(self._on_cache_updated)
         self._cut.exit_requested.connect(lambda: self._cut_action.setChecked(False))
         self._cut.save_requested.connect(self._write_cut)
-        self._cut.undo_requested.connect(self._write_cut)
+        self._cut.undo_requested.connect(self._undo_in_cut)
+        self._cut.delete_requested.connect(self._on_move_to_trash)
         self._cut.status_changed.connect(self._count_label.setText)
         self._cut.comparison_failed.connect(lambda msg: self.statusBar().showMessage(msg, 4000))
         self._filter_panel.filter_changed.connect(self._refresh_cut)
         self._tree.folder_selected.connect(self._refresh_cut)
+
+    def _undo_in_cut(self) -> None:
+        if self._write_job:
+            return
+        if self._cut_deletes:
+            self._cut_deletes -= 1
+            self._on_undo_trash()
+        else:
+            self._write_cut()
 
     def _write_cut(self, crop: crop_writer.Crop | None = None) -> None:
         if self._write_job:
@@ -328,6 +339,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Cannot update {path.name}: {job.error}", 10000)
             return
         self._cut_undo = job.result
+        self._cut_deletes = 0
         if self._close_after_write:
             self.close()
             return
@@ -349,6 +361,7 @@ class MainWindow(QMainWindow):
             self._cut.set_paths(self._grid.paths())
 
     def _toggle_cut(self, active: bool) -> None:
+        self._cut_deletes = 0
         for action in (self._zoom_in_action, self._zoom_out_action,
                        self._reset_zoom_action, self._toggle_preview_action):
             action.setEnabled(not active)
@@ -637,7 +650,18 @@ class MainWindow(QMainWindow):
         self._trash_action.setEnabled(bool(paths) and not self._cut_action.isChecked())
 
     def _on_move_to_trash(self) -> None:
-        paths = self._grid.selected_paths()
+        cut = self._cut_action.isChecked()
+        if cut:
+            target = self._cut.delete_target()
+            if not target or self._write_job:
+                return
+            if self._keyword_writer.busy or self._script_runner.busy:
+                self.statusBar().showMessage("Wait for metadata writes or scripts to finish", 5000)
+                return
+            paths = [target]
+            neighbor = self._cut.neighbor()
+        else:
+            paths = self._grid.selected_paths()
         if not paths:
             return
         result = move_to_trash(paths)
@@ -648,7 +672,11 @@ class MainWindow(QMainWindow):
             # skipped everything leaves Ctrl+Z pointing at the last delete
             # that did something.
             self._undo_stack.append(result.groups)
-            self._undo_trash_action.setEnabled(True)
+            self._undo_trash_action.setEnabled(not cut)
+            if cut:
+                self._cut_deletes = min(self._cut_deletes + 1, len(self._undo_stack))
+                self._cut.set_paths(self._grid.paths(), neighbor)
+                self._cut.setFocus()
         for path, reason in result.skipped:
             self._warning_log.add(f"{Path(path).name}: {reason}", "trash")
         # Explicit: a delete whose rows the filter was hiding changes the total
@@ -666,11 +694,14 @@ class MainWindow(QMainWindow):
         # than step back to the previous delete, so how far back the history
         # reached would depend on how many collisions occurred.
         groups = self._undo_stack.pop()
-        self._undo_trash_action.setEnabled(bool(self._undo_stack))
+        self._undo_trash_action.setEnabled(bool(self._undo_stack) and not self._cut_action.isChecked())
         result = restore_from_trash(groups)
         if result.restored:
             self._grid.insert_paths(list(result.restored))
             self._filter_panel.refresh_paths(result.restored)
+            if self._cut_action.isChecked():
+                self._cut.set_paths(self._grid.paths(), result.restored[0])
+                self._cut.setFocus()
         for path, reason in result.skipped:
             self._warning_log.add(f"{Path(path).name}: {reason}", "trash")
         self._update_count_label()

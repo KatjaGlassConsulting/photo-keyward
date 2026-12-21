@@ -370,6 +370,30 @@ class CutModeTest(unittest.TestCase):
         panel.set_folder(str(folder))
         self.assertEqual(panel._current_keys(), ["B", "C"])
 
+    def test_cut_delete_and_undo(self):
+        w = self.window
+        first, last = Path(self.first), Path(self.last)
+        raw = last.with_suffix(".NEF")
+        raw.touch()
+        w._grid.select_path(self.first)
+        self.key(Qt.Key_M, Qt.ControlModifier)
+        self.key(Qt.Key_Right)
+        self.key(Qt.Key_Delete)
+        self.assertTrue(first.exists())
+        self.assertFalse(last.exists())
+        self.assertFalse(raw.exists())
+        self.assertEqual(w._cut.current_path, self.first)
+        self.key(Qt.Key_Delete)
+        self.assertIsNone(w._cut.current_path)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(w._cut.current_path, self.first)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertTrue(raw.exists())
+        self.assertEqual(w._cut.current_path, self.last)
+        self.key(Qt.Key_Left)
+        self.key(Qt.Key_Delete)
+        self.assertEqual(w._cut.current_path, self.last)
+
     def test_filter(self):
         w = self.window
         w._toggle_preview_action.setChecked(False)

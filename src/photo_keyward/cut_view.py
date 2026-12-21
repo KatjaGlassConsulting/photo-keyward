@@ -17,6 +17,7 @@ class CutView(QWidget):
     comparison_failed = Signal(str)
     save_requested = Signal(object)
     undo_requested = Signal()
+    delete_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -49,9 +50,10 @@ class CutView(QWidget):
             ("Enter", self._save),
             ("O", self._edit_original),
             ("Ctrl+Z", self.undo_requested.emit),
+            ("Del", self.delete_requested.emit),
         ):
             shortcut = QShortcut(key, self, callback)
-            if key in ("Return", "Enter", "O", "Ctrl+Z"):
+            if key in ("Return", "Enter", "O", "Ctrl+Z", "Del"):
                 shortcut.setContext(Qt.WidgetShortcut)
             if key not in ("Left", "Right"):
                 shortcut.setAutoRepeat(False)
@@ -73,6 +75,16 @@ class CutView(QWidget):
     def _next(self) -> None:
         if self._index + 1 < len(self._paths):
             self._show_index(self._index + 1)
+
+    def delete_target(self) -> str | None:
+        if self._pending or self._image.isNull() or self._anchor is not None:
+            return None
+        return self.current_path
+
+    def neighbor(self) -> str | None:
+        if len(self._paths) < 2:
+            return None
+        return self._paths[self._index + 1 if self._index + 1 < len(self._paths) else self._index - 1]
 
     def _show_index(self, index: int) -> None:
         self._index = index if self._paths else 0
